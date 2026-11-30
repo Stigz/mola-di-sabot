@@ -26,6 +26,8 @@ export interface BuildPhase {
   startDate?: string;
   endDate?: string;
   notes?: string;
+  /** Ids of phases this one follows. When one of them moves, this phase moves with it. */
+  dependsOn?: string[];
   createdAt?: string;
   updatedAt?: string;
 }

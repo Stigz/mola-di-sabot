@@ -165,3 +165,4 @@
   .pv-steps li { grid-template-columns: minmax(0, 1fr); gap: 0.3rem; }
   .pv { --pv-label: 170px; }
 }
+.pv-after { font-size: 0.82rem; color: var(--pv-muted); }

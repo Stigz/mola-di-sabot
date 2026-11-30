@@ -12,6 +12,7 @@ type RowTask = { title: string; status: WorkStatus; estimateHours: number };
 type Row = Pick<BuildPhase, "id" | "title" | "status" | "notes"> & {
   startDate: string;
   endDate: string;
+  dependsOn?: string[];
   tasks: RowTask[];
 };
 
@@ -44,6 +45,7 @@ function appRows(state: AppState): Row[] {
       notes: p.notes,
       startDate: p.startDate,
       endDate: p.endDate,
+      dependsOn: p.dependsOn,
       tasks: state.tasks
         .filter((t) => t.phaseId === p.id)
         .map((t) => ({ title: t.title, status: t.status, estimateHours: t.estimateHours })),
@@ -132,7 +134,7 @@ export function Perspektive() {
           <div className="pv-wrap">
             <SectionHead eyebrow={usesApp ? "Aus der App" : "Vorschlag"} title="Zeitplan">
               {usesApp
-                ? "Die Bauphasen mit Datum aus der App. Ändert ihr sie in der App und speichert in die Cloud, ändert sich auch diese Seite."
+                ? "Die Bauphasen mit Datum aus der App. Verschiebt ihr eine Phase in der App, rücken die abhängigen Phasen um gleich viele Tage mit. Nach dem Speichern in die Cloud zeigt auch diese Seite die neuen Daten."
                 : "Ein realistischer Ablauf für einen Umbau in der Stadt Bern, gerechnet ab Dezember 2026. Die Daten sind ein Vorschlag für die WG und noch nicht entschieden."}
             </SectionHead>
             <Gantt rows={rows} />
@@ -144,6 +146,15 @@ export function Perspektive() {
                     <span className="pv-when">{span(r.startDate, r.endDate)}</span>
                     <span className={`pv-status is-${r.status}`}>{statusLabel[r.status]}</span>
                   </div>
+                  {(r.dependsOn ?? []).length > 0 && (
+                    <p className="pv-after">
+                      Nach:{" "}
+                      {(r.dependsOn ?? [])
+                        .map((id) => rows.find((x) => x.id === id)?.title)
+                        .filter(Boolean)
+                        .join(", ")}
+                    </p>
+                  )}
                   {r.notes && <p>{r.notes}</p>}
                   {r.tasks.length > 0 && (
                     <ul className="pv-tasks">

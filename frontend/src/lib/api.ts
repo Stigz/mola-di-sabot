@@ -208,18 +208,25 @@ class LocalClient implements AppClient {
       startDate: phase.startDate ?? "",
       endDate: phase.endDate ?? "",
       notes: phase.notes ?? "",
+      dependsOn: (phase.dependsOn ?? []).filter((dep) => dep !== phase.id),
       createdAt: phase.createdAt ?? now,
       updatedAt: now,
     };
-    state.phases = state.phases.filter((item) => item.id !== saved.id);
-    state.phases.unshift(saved);
+    // Keep an edited phase in its place; new phases go to the top.
+    const index = state.phases.findIndex((item) => item.id === saved.id);
+    if (index >= 0) state.phases[index] = saved;
+    else state.phases.unshift(saved);
     writeLocalState(state);
     return saved;
   }
 
   async deletePhase(id: string): Promise<void> {
     const state = readLocalState();
-    state.phases = state.phases.filter((phase) => phase.id !== id);
+    state.phases = state.phases
+      .filter((phase) => phase.id !== id)
+      .map((phase) =>
+        phase.dependsOn?.includes(id) ? { ...phase, dependsOn: phase.dependsOn.filter((dep) => dep !== id) } : phase,
+      );
     state.tasks = state.tasks.filter((task) => task.phaseId !== id);
     writeLocalState(state);
   }

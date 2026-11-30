@@ -25,6 +25,7 @@ import {
   saveLocalStateToCloud,
   syncAvailable,
 } from "./lib/api";
+import { dependentsOf, phaseShift, shiftDependents } from "./lib/dependencies";
 import {
   addDays,
   formatDayLabel,
@@ -112,6 +113,7 @@ type PhaseDraft = {
   startDate: string;
   endDate: string;
   notes: string;
+  dependsOn: string[];
 };
 
 type TaskDraft = {
@@ -141,6 +143,7 @@ const emptyPhaseDraft: PhaseDraft = {
   startDate: "",
   endDate: "",
   notes: "",
+  dependsOn: [],
 };
 
 function emptyHourDraft(residentId = "nic"): HourDraft {
@@ -326,6 +329,7 @@ export function App() {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [hours, setHours] = useState<HourEntry[]>([]);
   const [phaseDraft, setPhaseDraft] = useState<PhaseDraft>(emptyPhaseDraft);
+  const [phaseNotice, setPhaseNotice] = useState("");
   const [editingPhaseId, setEditingPhaseId] = useState<string | null>(null);
   const [taskDraft, setTaskDraft] = useState<TaskDraft | null>(null);
   const [hourDraft, setHourDraft] = useState<HourDraft>(() => emptyHourDraft());
@@ -508,16 +512,27 @@ export function App() {
       startDate: phaseDraft.startDate,
       endDate: phaseDraft.endDate,
       notes: phaseDraft.notes,
+      dependsOn: phaseDraft.dependsOn,
       createdAt: existing?.createdAt,
     });
-    setPhases((current) =>
-      current.some((phase) => phase.id === saved.id)
-        ? current.map((phase) => (phase.id === saved.id ? saved : phase))
-        : [saved, ...current],
-    );
+    const withSaved = phases.some((phase) => phase.id === saved.id)
+      ? phases.map((phase) => (phase.id === saved.id ? saved : phase))
+      : [saved, ...phases];
+    // Phases that depend on this one move by the same number of days.
+    const moved = shiftDependents(withSaved, saved.id, phaseShift(existing, saved));
+    const movedSaved = await Promise.all(moved.map((phase) => client.savePhase(phase)));
+    const movedById = new Map(movedSaved.map((phase) => [phase.id, phase]));
+    setPhases(withSaved.map((phase) => movedById.get(phase.id) ?? phase));
     setPhaseDraft(emptyPhaseDraft);
     setEditingPhaseId(null);
     setMessage("");
+    setPhaseNotice(
+      movedSaved.length
+        ? `${movedSaved.length} abhängige Bauphase${movedSaved.length === 1 ? "" : "n"} mitverschoben: ${movedSaved
+            .map((phase) => phase.title)
+            .join(", ")}.`
+        : "",
+    );
   }
 
   function editPhase(phase: BuildPhase) {
@@ -528,6 +543,7 @@ export function App() {
       startDate: phase.startDate ?? "",
       endDate: phase.endDate ?? "",
       notes: phase.notes ?? "",
+      dependsOn: phase.dependsOn ?? [],
     });
   }
 
@@ -552,7 +568,15 @@ export function App() {
     if (!window.confirm(`Bauphase „${phase.title}“ löschen? ${detail}.`)) return;
 
     await client.deletePhase(phase.id);
-    setPhases((current) => current.filter((item) => item.id !== phase.id));
+    setPhases((current) =>
+      current
+        .filter((item) => item.id !== phase.id)
+        .map((item) =>
+          item.dependsOn?.includes(phase.id)
+            ? { ...item, dependsOn: item.dependsOn.filter((id) => id !== phase.id) }
+            : item,
+        ),
+    );
     setTasks((current) => current.filter((task) => task.phaseId !== phase.id));
     if (editingPhaseId === phase.id) cancelPhaseEdit();
     if (taskDraft?.phaseId === phase.id) setTaskDraft(null);
@@ -1003,6 +1027,33 @@ export function App() {
                 onChange={(event) => setPhaseDraft((current) => ({ ...current, notes: event.target.value }))}
               />
             </label>
+            {phases.some((phase) => phase.id !== editingPhaseId) && (
+              <fieldset className="phase-depends">
+                <legend>Hängt ab von</legend>
+                <p className="muted">Verschiebt sich eine dieser Bauphasen, rückt diese um gleich viele Tage mit.</p>
+                {[...phases]
+                  .filter((phase) => phase.id !== editingPhaseId)
+                  .filter((phase) => !editingPhaseId || !dependentsOf(phases, editingPhaseId).has(phase.id))
+                  .sort((x, y) => (x.startDate || "9999").localeCompare(y.startDate || "9999"))
+                  .map((phase) => (
+                    <label className="check-line" key={phase.id}>
+                      <input
+                        type="checkbox"
+                        checked={phaseDraft.dependsOn.includes(phase.id)}
+                        onChange={(event) =>
+                          setPhaseDraft((current) => ({
+                            ...current,
+                            dependsOn: event.target.checked
+                              ? [...current.dependsOn, phase.id]
+                              : current.dependsOn.filter((id) => id !== phase.id),
+                          }))
+                        }
+                      />
+                      {phase.title}
+                    </label>
+                  ))}
+              </fieldset>
+            )}
             <button className="primary-action" type="submit">
               <Plus size={18} />
               {editingPhaseId ? "Änderungen speichern" : "Bauphase hinzufügen"}
@@ -1022,6 +1073,11 @@ export function App() {
                 <p className="muted">Aufgaben werden direkt ihrer Bauphase zugeordnet.</p>
               </div>
             </div>
+            {phaseNotice && (
+              <p className="phase-shift-notice" role="status">
+                {phaseNotice}
+              </p>
+            )}
 
             {phases.length === 0 ? (
               <p className="empty-state">Noch keine Bauphase. Lege links die erste an.</p>
@@ -1053,6 +1109,15 @@ export function App() {
                         </div>
                       </header>
 
+                      {(phase.dependsOn ?? []).length > 0 && (
+                        <p className="phase-depends-line">
+                          Nach:{" "}
+                          {(phase.dependsOn ?? [])
+                            .map((id) => phases.find((item) => item.id === id)?.title)
+                            .filter(Boolean)
+                            .join(", ")}
+                        </p>
+                      )}
                       {phase.notes && <p className="phase-notes">{phase.notes}</p>}
 
                       <div className="phase-task-heading">

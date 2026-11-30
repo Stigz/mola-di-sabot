@@ -78,3 +78,31 @@ func TestSyncSnapshotRoundTrip(t *testing.T) {
 		t.Fatalf("loaded SavedAt = %q, want %q", loaded.SavedAt, saved.SavedAt)
 	}
 }
+
+func TestSyncKeepsPhaseDependencies(t *testing.T) {
+	handler := NewHandler(NewMemoryStore())
+	payload := AppState{
+		Phases: []BuildPhase{
+			{ID: "a", Title: "Architekturbüro wählen", Status: "planned", StartDate: "2027-01-15", EndDate: "2027-03-31"},
+			{ID: "b", Title: "Vorstudie", Status: "planned", StartDate: "2027-04-01", EndDate: "2027-07-31", DependsOn: []string{"a"}},
+		},
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := httptest.NewRecorder()
+	handler.ServeHTTP(put, httptest.NewRequest(http.MethodPut, "/sync", bytes.NewReader(body)))
+	if put.Code != http.StatusOK {
+		t.Fatalf("PUT /sync status = %d body = %s", put.Code, put.Body.String())
+	}
+	get := httptest.NewRecorder()
+	handler.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/sync", nil))
+	var loaded AppState
+	if err := json.NewDecoder(get.Body).Decode(&loaded); err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Phases) != 2 || len(loaded.Phases[1].DependsOn) != 1 || loaded.Phases[1].DependsOn[0] != "a" {
+		t.Fatalf("dependencies lost: %+v", loaded.Phases)
+	}
+}

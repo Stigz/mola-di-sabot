@@ -43,8 +43,10 @@ type BuildPhase struct {
 	StartDate string `json:"startDate,omitempty"`
 	EndDate   string `json:"endDate,omitempty"`
 	Notes     string `json:"notes,omitempty"`
-	CreatedAt string `json:"createdAt,omitempty"`
-	UpdatedAt string `json:"updatedAt,omitempty"`
+	// DependsOn lists phases this one follows; the app moves it when one of them moves.
+	DependsOn []string `json:"dependsOn,omitempty"`
+	CreatedAt string   `json:"createdAt,omitempty"`
+	UpdatedAt string   `json:"updatedAt,omitempty"`
 }
 
 type Task struct {

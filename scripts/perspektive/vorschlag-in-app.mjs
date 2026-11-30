@@ -5,7 +5,8 @@
 //   node scripts/perspektive/vorschlag-in-app.mjs              shows what would be added (changes nothing)
 //   node scripts/perspektive/vorschlag-in-app.mjs --schreiben  adds the missing phases to the shared cloud copy
 //
-// Only phases/tasks whose id is not there yet are added; nothing existing is changed or removed.
+// Only phases/tasks whose id is not there yet are added. Existing proposal phases only get their dependencies
+// (dependsOn) if they have none; nothing else is changed or removed. Dependencies need the server with dependsOn.
 // The previous cloud copy is saved to output/perspektive/ first.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -25,8 +26,15 @@ state.tasks ??= [];
 const now = new Date().toISOString();
 const newPhases = [];
 const newTasks = [];
+const depUpdates = [];
 for (const p of proposal.phases) {
-  if (!state.phases.some((x) => x.id === p.id)) {
+  const existing = state.phases.find((x) => x.id === p.id);
+  // Dependencies go onto proposal phases already in the app, unless the WG has set some there.
+  if (existing && p.dependsOn?.length && !existing.dependsOn?.length) {
+    const deps = p.dependsOn.filter((id) => state.phases.some((x) => x.id === id));
+    if (deps.length) depUpdates.push([existing, deps]);
+  }
+  if (!existing) {
     const { tasks, ...phase } = p;
     newPhases.push({ ...phase, createdAt: now, updatedAt: now });
   }
@@ -39,9 +47,10 @@ for (const p of proposal.phases) {
 }
 
 console.log(`Cloud copy saved ${state.savedAt ?? "(never)"}: ${state.phases.length} phases, ${state.tasks.length} tasks.`);
-console.log(`To add: ${newPhases.length} phases, ${newTasks.length} tasks.`);
+console.log(`To add: ${newPhases.length} phases, ${newTasks.length} tasks; dependencies on ${depUpdates.length} existing phases.`);
 for (const p of newPhases) console.log(`  + ${p.startDate} – ${p.endDate}  ${p.title}`);
-if (!newPhases.length && !newTasks.length) process.exit(0);
+for (const [p, deps] of depUpdates) console.log(`  ~ ${p.title}  nach: ${deps.join(", ")}`);
+if (!newPhases.length && !newTasks.length && !depUpdates.length) process.exit(0);
 if (!write) {
   console.log("\nNothing written. Run again with --schreiben to add them.");
   process.exit(0);
@@ -52,7 +61,9 @@ await mkdir(backupDir, { recursive: true });
 const backup = resolve(backupDir, `cloud-vorher-${now.replace(/[:.]/g, "-")}.json`);
 await writeFile(backup, JSON.stringify(state, null, 2));
 
-const next = { ...state, phases: [...state.phases, ...newPhases], tasks: [...state.tasks, ...newTasks], savedAt: now };
+const depById = new Map(depUpdates.map(([p, deps]) => [p.id, deps]));
+const phases = state.phases.map((p) => (depById.has(p.id) ? { ...p, dependsOn: depById.get(p.id), updatedAt: now } : p));
+const next = { ...state, phases: [...phases, ...newPhases], tasks: [...state.tasks, ...newTasks], savedAt: now };
 const put = await fetch(`${api}/sync`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) });
 if (!put.ok) throw new Error(`PUT /sync: ${put.status}`);
 console.log(`\nAdded. Previous copy: ${backup}`);
